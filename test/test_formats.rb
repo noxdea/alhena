@@ -104,6 +104,20 @@ class FormatTest < Minitest::Test
     assert_raises(Alhena::InvalidFont) { parsed.outline(0) }
   end
 
+  def test_outlines_start_at_the_left_side_bearing
+    source = font("NotoSans-Regular.ttf")
+    base, composite = source.glyph_id("e"), source.glyph_id("é")
+    metrics = source.table("hmtx").data.dup
+    metrics[base * 4 + 2, 2] = [200].pack("s>")
+    parsed = Alhena::Font.new(sfnt_with(source, "hmtx" => metrics))
+    assert_equal 200, parsed.outline(base).bounds.first
+    # The accented glyph takes its metrics from the base (USE_MY_METRICS).
+    [base, composite].each do |glyph|
+      expected = source.outline(glyph).transform([1, 0, 0, 1, 200 - source.bearing(base), 0])
+      assert_equal expected.coordinates, parsed.outline(glyph).coordinates
+    end
+  end
+
   def test_hmtx_reuses_last_advance_and_reads_trailing_bearings
     source = font
     hhea = source.table("hhea").data.dup

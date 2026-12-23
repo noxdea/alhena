@@ -171,6 +171,7 @@ module Alhena
       all = points + [[left, 0], [left + advance, 0], [0, top], [0, top - vadvance]]
       deltas = glyph_deltas(glyph, all, ends)
       @metric_deltas ||= {}
+      (@origin_deltas ||= {})[glyph] = deltas[-4][0]
       @metric_deltas[glyph] = [deltas[-3][0] - deltas[-4][0], deltas[-2][1] - deltas[-1][1]]
       points.each_with_index.map { |(x, y), i| [x + deltas[i][0], y + deltas[i][1]] }
     end

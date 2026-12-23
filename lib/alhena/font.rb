@@ -208,7 +208,8 @@ module Alhena
     def outline(glyph)
       validate_glyph(glyph)
       if @tables.key?("glyf")
-        truetype_glyph(glyph, [])[0]
+        path, _, origin = truetype_glyph(glyph, [])
+        origin.zero? ? path : path.transform([1, 0, 0, 1, -origin, 0])
       elsif @tables.key?("CFF ")
         (@cff ||= CFF.new(table("CFF "), units_per_em: units_per_em)).outline(glyph)
       elsif @tables.key?("CFF2")
@@ -432,14 +433,14 @@ module Alhena
       path, points = Outline.new, []
       if data.size.zero?
         vary_points(glyph, [], [], data)
-        return [path, points]
+        return [path, points, 0]
       end
       contours = data.i16(0)
       data.validate_bounds(0, 10)
       data.position = 10
       if contours.zero?
         vary_points(glyph, [], [], data)
-        return [path, points]
+        return [path, points, 0]
       end
       return simple_glyph(data, contours, glyph) if contours.positive?
       composite_glyph(data, glyph, ancestors)
@@ -451,10 +452,11 @@ module Alhena
       data.validate_bounds(data.position, instructions) if instructions
       original_offsets = components.map { |flags, _, args, *_| flags & 2 != 0 ? args : [0, 0] }
       offsets = vary_points(glyph, original_offsets, [], data)
-      path, points = Outline.new, []
+      path, points, origin = Outline.new, [], glyph_origin(glyph, data)
       components.each_with_index do |(flags, child, args, a, b, c, d), component|
         xy = flags & 2 != 0
-        child_path, child_points = truetype_glyph(child, ancestors + [glyph])
+        child_path, child_points, child_origin = truetype_glyph(child, ancestors + [glyph])
+        origin = child_origin if flags & 0x200 != 0 # USE_MY_METRICS
         transformed = child_points.map { |x, y| [a * x + c * y, b * x + d * y] }
         if xy
           dx, dy = offsets[component]
@@ -468,7 +470,13 @@ module Alhena
         points.concat(transformed.map { |x, y| [x + dx, y + dy] })
         raise InvalidFont, "composite glyph exceeds point limit" if points.length > 65_536
       end
-      [path, points]
+      [path, points, origin]
+    end
+
+    # The x coordinate that hmtx places at the pen position. Rasterizers shift
+    # outlines by it, so xMin always lands on the left side bearing.
+    def glyph_origin(glyph, data)
+      data.i16(2) - raw_metric(glyph)[1] + (@origin_deltas&.fetch(glyph, 0) || 0)
     end
 
     def read_composite_components(data)
@@ -519,7 +527,7 @@ module Alhena
       end
       points = axes[0].zip(axes[1])
       points = vary_points(glyph, points, ends, data)
-      [simple_glyph_outline(points, flags, ends), points]
+      [simple_glyph_outline(points, flags, ends), points, glyph_origin(glyph, data)]
     end
 
     def simple_glyph_outline(points, flags, ends)

@@ -4,6 +4,7 @@
 
 - Read Macintosh Roman `cmap` subtables as Mac Roman instead of Unicode, and list the last format 4 segment in `Font#cmap`.
 - Expand overlapping `cmap` groups only once, so a malformed font cannot stall `Font#cmap`.
+- Shift TrueType outlines onto their left side bearing, including `USE_MY_METRICS` composites, as other rasterizers do.
 
 ## 0.3.0 — 2026-09-23
 
