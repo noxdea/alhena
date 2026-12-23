@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.1 — 2026-12-24
 
 - Read Macintosh Roman `cmap` subtables as Mac Roman instead of Unicode, and list the last format 4 segment in `Font#cmap`.
 - Expand overlapping `cmap` groups only once, so a malformed font cannot stall `Font#cmap`.
