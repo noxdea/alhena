@@ -34,7 +34,13 @@ module Alhena
       a, b, c, d, e, f = matrix
       result = self.class.new
       result.commands.concat(@commands)
-      @coordinates.each_slice(2) { |x, y| result.coordinates.push(a * x + c * y + e, b * x + d * y + f) }
+      target = result.coordinates
+      index, length = 0, @coordinates.length
+      while index < length
+        x, y = @coordinates[index], @coordinates[index + 1]
+        target << a * x + c * y + e << b * x + d * y + f
+        index += 2
+      end
       result
     end
 

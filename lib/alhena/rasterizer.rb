@@ -53,40 +53,50 @@ module Alhena
       high = self.class.new(width: @width * 3 + 4, height: @height, tolerance: @tolerance)
       coverage = high.fill(outline, transform: [3, 0, 0, 1, 2, 0]).coverage
       output = String.new(capacity: @width * @height * 3, encoding: Encoding::BINARY)
+      first, step = order == :bgr ? [2, -1] : [0, 1]
       @height.times do |y|
         @width.times do |x|
-          values = 3.times.map do |channel|
-            at = y * (@width * 3 + 4) + x * 3 + channel
+          at = y * (@width * 3 + 4) + x * 3 + first
+          3.times do
             value = (coverage.getbyte(at) + 2 * coverage.getbyte(at + 1) + 3 * coverage.getbyte(at + 2) +
                      2 * coverage.getbyte(at + 3) + coverage.getbyte(at + 4)) / (9.0 * 255)
-            encode_coverage(value, gamma, darkening)
+            output << encode_coverage(value, gamma, darkening)
+            at += step
           end
-          values.reverse! if order == :bgr
-          values.each { |value| output << value }
         end
       end
       Bitmap.new(width: @width, height: @height, left: left, top: top, coverage: output, channels: 3)
     end
 
+    # Walks the coordinate array by index: Outline#each allocates per command.
     def draw_outline(outline)
+      points = outline.coordinates
+      at = 0
       x = y = sx = sy = 0.0
       opened = false
-      outline.each do |command, *args|
+      outline.commands.each do |command|
         case command
         when :move_to
           draw_line(x, y, sx, sy) if opened
-          x, y = args
+          x, y = points[at], points[at + 1]
           sx, sy = x, y
           opened = true
+          at += 2
         when :line_to
-          draw_line(x, y, *args)
-          x, y = args
+          nx, ny = points[at], points[at + 1]
+          draw_line(x, y, nx, ny)
+          x, y = nx, ny
+          at += 2
         when :quad_to
-          flatten_quad(x, y, *args)
-          x, y = args[-2, 2]
+          nx, ny = points[at + 2], points[at + 3]
+          flatten_quad(x, y, points[at], points[at + 1], nx, ny)
+          x, y = nx, ny
+          at += 4
         when :cubic_to
-          flatten_cubic(x, y, *args)
-          x, y = args[-2, 2]
+          nx, ny = points[at + 4], points[at + 5]
+          flatten_cubic(x, y, points[at], points[at + 1], points[at + 2], points[at + 3], nx, ny)
+          x, y = nx, ny
+          at += 6
         when :close
           draw_line(x, y, sx, sy) if opened
           x, y, opened = sx, sy, false
@@ -97,12 +107,19 @@ module Alhena
 
     def grayscale_coverage(gamma, darkening)
       output = String.new(capacity: @width * @height, encoding: Encoding::BINARY)
-      @height.times do |row|
+      linear = gamma == 1.0 && darkening.zero?
+      at = 0
+      @height.times do
         acc = 0.0
-        @width.times do |col|
-          acc += @area[row * (@width + 1) + col]
-          output << encode_coverage([acc.abs, 1.0].min, gamma, darkening)
+        stop = at + @width
+        while at < stop
+          acc += @area[at]
+          value = acc.abs
+          value = 1.0 if value > 1.0
+          output << (linear ? (value * 255).round : encode_coverage(value, gamma, darkening))
+          at += 1
         end
+        at += 1
       end
       output
     end
@@ -170,6 +187,14 @@ module Alhena
         end
         next if xa >= @width
         start, finish = [xa.floor, 0].max, [xb.floor, @width - 1].min
+        # Most rows of a glyph edge stay within one cell.
+        if start == finish && xa >= start && xb <= start + 1 && xb - xa >= 1e-12
+          a, b = start + 1 - xa, start + 1 - xb
+          value = height * ((a * a * 0.5 - b * b * 0.5) / (xb - xa))
+          @area[at + start] += value
+          @area[at + start + 1] += height - value
+          next
+        end
         previous = 0.0
         start.upto(finish) do |col|
           fraction = if xb - xa < 1e-12
