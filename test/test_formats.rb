@@ -2,6 +2,7 @@
 
 require_relative "test_helper"
 require_relative "support/sfnt"
+require "timeout"
 
 class FormatTest < Minitest::Test
   include SfntFixture
@@ -24,6 +25,30 @@ class FormatTest < Minitest::Test
       assert_equal format == 12 ? 37 : 36, parsed.glyph_id(0x1f601)
       assert_equal 0, parsed.glyph_id(0x1f602)
     end
+  end
+
+  def test_macintosh_cmap_codes_are_mac_roman_not_unicode
+    bytes = Array.new(256, 0)
+    bytes[0x41], bytes[0x8a], bytes[0xca], bytes[0xdb] = 36, 37, 3, 38
+    subtable = [0, 262, 0].pack("n3") + bytes.pack("C*")
+    parsed = Alhena::Font.new(sfnt_with(font, "cmap" => cmap_table(subtable, platform: 1, encoding: 0)))
+    assert_equal [36, 37, 3, 38], "Aä\u00a0€".each_char.map { |character| parsed.glyph_id(character) }
+    assert_equal [0, 0, 0], [0x8a, 0xca, 0x65e5].map { |code| parsed.glyph_id(code) }
+    assert_equal({0x41 => 36, 0xe4 => 37, 0xa0 => 3, 0x20ac => 38}, parsed.cmap)
+  end
+
+  def test_cmap_enumeration_agrees_with_lookup_and_expands_overlapping_groups_once
+    last_segment = [4, 32, 0, 4, 4, 1, 0, 0x41, 0xffff, 0, 0x41, 0xfff0, 0xffff & -5, 0x10000 - 0xffb0, 0, 0].pack("n*")
+    parsed = Alhena::Font.new(sfnt_with(font, "cmap" => cmap_table(last_segment)))
+    assert_equal 0xfff0 - 0xffb0, parsed.glyph_id(0xfff0)
+    assert_equal 0xfff0 - 0xffb0, parsed.cmap[0xfff0]
+
+    source = font("NotoSans-Regular.ttf")
+    count = 100_000
+    groups = ([0, 0x10ffff, 1].pack("N3") * count).b
+    subtable = [12, 0, 16 + groups.bytesize, 0, count].pack("n2N3") + groups
+    parsed = Alhena::Font.new(sfnt_with(source, "cmap" => cmap_table(subtable)))
+    Timeout.timeout(20) { assert_equal source.glyph_count - 1, parsed.cmap.length }
   end
 
   def test_cmap_variation_default_nondefault_and_unsupported

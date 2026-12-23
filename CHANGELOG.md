@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Read Macintosh Roman `cmap` subtables as Mac Roman instead of Unicode, and list the last format 4 segment in `Font#cmap`.
+- Expand overlapping `cmap` groups only once, so a malformed font cannot stall `Font#cmap`.
+
 ## 0.3.0 — 2026-09-23
 
 - Expose font bounds, glyph IDs, advances, and Unicode mappings for font consumers.

@@ -5,6 +5,11 @@ module Alhena
   class Font
     LOOKUP_CACHE_SIZE = 4096
     private_constant :LOOKUP_CACHE_SIZE
+    # Ruby's table predates Apple's euro sign and has no Apple logo.
+    MAC_ROMAN = (0..255).to_h do |byte|
+      [{0xdb => 0x20ac, 0xf0 => 0xf8ff}.fetch(byte) { byte.chr.force_encoding("macRoman").encode("UTF-8").ord }, byte]
+    end.freeze
+    private_constant :MAC_ROMAN
     attr_reader :index, :tables, :axis_values, :sfnt_signature
 
     # @param path [String] sfnt, OpenType or TTC filename
@@ -85,7 +90,13 @@ module Alhena
     def cmap
       @cmap ||= begin
         result = {}
-        cmaps.each { |data| add_cmap_entries(result, data) }
+        cmaps.each do |data, mac|
+          if mac
+            MAC_ROMAN.each { |codepoint, byte| add_cmap_entry(result, codepoint, glyph_id_from_cmap(data, byte)) }
+          else
+            add_cmap_entries(result, data)
+          end
+        end
         result.freeze
       end
     end
@@ -143,8 +154,10 @@ module Alhena
       cached = cache[codepoint]
       return cached if cached
       maps, index, result = cmaps, 0, 0
-      while (data = maps[index])
-        result = glyph_id_from_cmap(data, codepoint)
+      while (entry = maps[index])
+        data, mac = entry
+        code = mac ? MAC_ROMAN[codepoint] : codepoint
+        result = code ? glyph_id_from_cmap(data, code) : 0
         break if result != 0 && result < glyph_count
         index += 1
         result = 0
@@ -227,17 +240,19 @@ module Alhena
 
     def add_cmap_entries(result, data)
       format = data.u16(0)
+      # Lookups use the first segment ending at or after a code, so overlapping
+      # segments never need to be expanded twice.
+      floor = 0
       case format
       when 0
         256.times { |codepoint| add_cmap_entry(result, codepoint, glyph_id_from_cmap(data, codepoint)) }
       when 4
         count = data.u16(6) / 2
         count.times do |index|
-          first = data.u16(16 + count * 2 + index * 2)
-          last = data.u16(14 + index * 2)
-          next if first == 0xffff || last == 0xffff
-
+          first = [data.u16(16 + count * 2 + index * 2), floor].max
+          last = [data.u16(14 + index * 2), 0xfffe].min
           first.upto(last) { |codepoint| add_cmap_entry(result, codepoint, glyph_id_from_cmap(data, codepoint)) }
+          floor = [floor, last + 1].max
         end
       when 6
         first, count = data.u16(6), data.u16(8)
@@ -252,10 +267,11 @@ module Alhena
             add_cmap_entry(result, first, start_glyph)
             next
           end
-          [last, first + glyph_count - start_glyph - 1, 0x10ffff].min.downto(first) do |codepoint|
+          [last, first + glyph_count - start_glyph - 1, 0x10ffff].min.downto([first, floor].max) do |codepoint|
             glyph = start_glyph + codepoint - first
             add_cmap_entry(result, codepoint, glyph)
           end
+          floor = [floor, last + 1].max
         end
       end
     end
@@ -324,9 +340,10 @@ module Alhena
             @variation_cmap = record
             next
           end
-          [format == 12 ? 4 : format == 4 ? 3 : platform == 0 ? 2 : 1, record]
+          mac = platform == 1
+          [mac ? 0 : format == 12 ? 4 : format == 4 ? 3 : platform == 0 ? 2 : 1, record, mac]
         end
-        records.sort_by { |priority, _| -priority }.map(&:last)
+        records.sort_by { |priority, *| -priority }.map { |_, record, mac| [record, mac] }
       end
     end
 
