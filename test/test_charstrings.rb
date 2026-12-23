@@ -55,4 +55,10 @@ class CharstringTest < Minitest::Test
     assert_raises(Alhena::InvalidFont) { interpreter.outline(numbers(*Array.new(49, 1))) }
     assert_raises(Alhena::InvalidFont) { interpreter.outline(numbers(1, 0) + "\x0c\x0c\x0e".b) }
   end
+
+  def test_charstrings_without_a_font_matrix_use_the_font_units_as_they_are
+    table = font("SourceSans3-Regular.otf").table("CFF ")
+    expected = Alhena::CFF.new(table).outline(35).coordinates
+    assert_equal expected, Alhena::CFF.new(table, units_per_em: 1083).outline(35).coordinates
+  end
 end

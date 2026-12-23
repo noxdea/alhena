@@ -26,8 +26,6 @@ module Alhena
       end
       raise UnsupportedFont, "only Type 2 charstrings are supported" unless @top.fetch(1206, [2]).first == 2
       @charstrings, = read_index(@top.fetch(17) { raise InvalidFont, "missing CFF CharStrings" }.first)
-      @matrix = @top.fetch(1207, [0.001, 0, 0, 0.001, 0, 0])
-      raise InvalidFont, "invalid CFF FontMatrix" unless @matrix.size == 6
       if @top.key?(1230) || @version == 2
         dictionaries, = read_index(@top.fetch(1236).first)
         @private_records = []
@@ -38,6 +36,7 @@ module Alhena
         @privates = [read_private_dict(@top)]
         @privates.first[3] = nil
       end
+      raise InvalidFont, "invalid CFF FontMatrix" unless [@top[1207], *@privates.map { |entry| entry[3] }].compact.all? { |matrix| matrix.size == 6 }
     rescue KeyError, TypeError => error
       raise InvalidFont, "invalid CFF dictionary: #{error.message}"
     end
@@ -47,10 +46,10 @@ module Alhena
       local, default, nominal, matrix, vsindex = @privates.fetch(font_dict_index(glyph)) { raise InvalidFont, "invalid FDSelect index" }
       interpreter = Charstring.new(local, @global_subrs, default: default, nominal: nominal, version: @version, store: @store, vsindex: vsindex)
       path = interpreter.outline(@charstrings[glyph])
-      if matrix
-        path = path.transform(matrix)
-      end
-      path.transform(@matrix.map { |n| n * @units_per_em })
+      # Without a FontMatrix, charstrings already use the sfnt's font units.
+      matrices = [matrix, @top[1207]].compact
+      return path if matrices.empty?
+      matrices.reduce(path, :transform).transform([@units_per_em, 0, 0, @units_per_em, 0, 0])
     end
 
     # Rebuild a name-keyed CFF1 table with only the requested charstrings.
