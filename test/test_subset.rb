@@ -17,6 +17,28 @@ class SubsetTest < Minitest::Test
     assert_equal 0xb1b0afba, checksum(subset.data)
   end
 
+  def test_true_type_subset_keeps_hinting_programs_and_drops_source_glyph_names
+    source = font("NotoSans-Regular.ttf")
+    subset = Alhena::Font.new(Alhena::Subset.build(source, [source.glyph_id("A")]))
+
+    ["cvt ", "fpgm", "prep", "gasp"].each { |tag| assert_equal source.table(tag).data, subset.table(tag).data }
+    assert_equal 32, subset.table("post").size
+    assert_equal source.post.merge(version: 3.0), subset.post
+  end
+
+  def test_variable_true_type_subset_contains_the_selected_instance
+    source = Alhena::Font.open(font_path("Roboto[wdth,wght].ttf"), axes: {wght: 900})
+    characters = "Agé8 "
+    subset = Alhena::Font.new(Alhena::Subset.build(source, source.glyph_ids(characters)))
+
+    assert_empty subset.axes
+    characters.each_char do |character|
+      expected, actual = source.glyph_id(character), subset.glyph_id(character)
+      assert_equal source.advance(expected).round, subset.advance(actual)
+      assert_operator bitmap_error(source.rasterize(expected, size: 48), subset.rasterize(actual, size: 48)), :<=, 0.5, character
+    end
+  end
+
   def test_name_keyed_cff_font_is_really_subset_with_metrics_and_cmap_preserved
     source = font("SourceSans3-Regular.otf")
     glyph = source.glyph_id("A")

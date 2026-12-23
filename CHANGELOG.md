@@ -6,6 +6,8 @@
 - Expand overlapping `cmap` groups only once, so a malformed font cannot stall `Font#cmap`.
 - Shift TrueType outlines onto their left side bearing, including `USE_MY_METRICS` composites, as other rasterizers do.
 - Keep CFF outlines in font units when the font has no `FontMatrix`, instead of enlarging fonts whose em is not 1000 units.
+- Keep the hinting programs that subset TrueType glyphs call, and drop their obsolete glyph names, which often made up most of a subset.
+- Write the selected instance when subsetting a variable TrueType font. Subsets of `Font#variation` previously held default outlines with varied advances.
 
 ## 0.3.0 — 2026-09-23
 

@@ -51,20 +51,18 @@ module Alhena
         "cmap" => unicode_cmap(font, remap)
       }
       %w[OS/2 name].each { |tag| tables[tag] = font.table(tag).data if font.tables.key?(tag) }
-      if font.tables.key?("post")
-        post = font.table("post").bytes(0, 32).dup
-        post[0, 4] = [0x0003_0000].pack("N")
-        tables["post"] = post
-      end
+      tables["post"] = nameless_post(font) if font.tables.key?("post")
       sfnt(font, tables)
     end
 
     def true_type(font, glyph_ids)
       glyphs = closure(font, [0, *glyph_ids].uniq)
       remap = glyphs.each_with_index.to_h
+      varied = font.tables.key?("gvar") && font.normalized_coordinates.any? { |value| !value.zero? }
+      outlines = glyphs.map { |glyph| simple_contours(font.outline(glyph)) } if varied
       glyf, locations = +"".b, [0]
-      glyphs.each do |glyph|
-        data = remap_components(glyph_bytes(font, glyph), remap)
+      glyphs.each_with_index do |glyph, index|
+        data = varied ? encode_simple_glyph(outlines[index]) : remap_components(glyph_bytes(font, glyph), remap)
         glyf << data
         glyf << "\0" if glyf.bytesize.odd?
         locations << glyf.bytesize
@@ -80,8 +78,81 @@ module Alhena
       tables = {"head" => head, "hhea" => hhea, "maxp" => maxp, "glyf" => glyf,
                 "loca" => locations.pack("N*"), "hmtx" => metrics(font, glyphs),
                 "cmap" => unicode_cmap(font, remap)}
-      %w[OS/2 name post].each { |tag| tables[tag] = font.table(tag).data if font.tables.key?(tag) }
+      if varied
+        boxes = outlines.map { |contours| contour_bounds(contours) }
+        tables["hmtx"] = glyphs.zip(boxes).map { |glyph, box| [font.advance(glyph).round, box[0]].pack("ns>") }.join.b
+        head[36, 8] = [*(0..1).map { |i| [font.bbox[i], *boxes.map { |box| box[i] }].min },
+                       *(2..3).map { |i| [font.bbox[i], *boxes.map { |box| box[i] }].max }].pack("s>4")
+        # Flattened glyphs can hold more points than the simple glyphs they came from.
+        maxp[6, 4] = [outlines.map { |contours| contours.sum(&:length) }.max, outlines.map(&:length).max].pack("n2")
+      else
+        # Retained glyph instructions depend on these tables.
+        ["cvt ", "fpgm", "prep", "gasp"].each { |tag| tables[tag] = font.table(tag).data if font.tables.key?(tag) }
+      end
+      %w[OS/2 name].each { |tag| tables[tag] = font.table(tag).data if font.tables.key?(tag) }
+      tables["post"] = nameless_post(font) if font.tables.key?("post")
       sfnt(font, tables)
+    end
+
+    # Glyph names are indexed by the source's glyph IDs, so drop them (version 3).
+    def nameless_post(font)
+      [0x0003_0000].pack("N") + font.table("post").bytes(4, 28)
+    end
+
+    # Rounded [x, y, on_curve] points of a quadratic outline, without the
+    # on-curve midpoints that glyf leaves implicit.
+    def simple_contours(outline)
+      contours = []
+      outline.each do |command, *values|
+        case command
+        when :move_to then contours << [[*values, true]]
+        when :line_to then contours.last << [*values, true]
+        when :quad_to then contours.last << [*values[0, 2], false] << [*values[2, 2], true]
+        end
+      end
+      contours.each do |points|
+        points.pop if points.length > 1 && points.last == points.first
+      end
+      contours.map do |points|
+        kept = points.each_with_index.reject do |(x, y, on), i|
+          before, after = points[i - 1], points[(i + 1) % points.length]
+          on && !before[2] && !after[2] && x == (before[0] + after[0]) / 2.0 && y == (before[1] + after[1]) / 2.0
+        end
+        kept.map { |(x, y, on), _| [x.round, y.round, on] }
+      end
+    end
+
+    def contour_bounds(contours)
+      return [0, 0, 0, 0] if contours.empty?
+      xs, ys = contours.flatten(1).map { |x, y, _| [x, y] }.transpose
+      [xs.min, ys.min, xs.max, ys.max]
+    end
+
+    def encode_simple_glyph(contours)
+      return +"".b if contours.empty?
+      points = contours.flatten(1)
+      box = contour_bounds(contours)
+      raise InvalidFont, "varied glyph exceeds glyf limits" unless points.length <= 65_535 && box.all? { |value| value.between?(-16_384, 16_383) }
+      flags, xs, ys = +"".b, +"".b, +"".b
+      previous = [0, 0]
+      points.each do |x, y, on|
+        flag = on ? 1 : 0
+        [[x - previous[0], xs, 2, 16], [y - previous[1], ys, 4, 32]].each do |delta, bytes, short, same|
+          if delta.zero?
+            flag |= same
+          elsif delta.abs < 256
+            flag |= delta.positive? ? short | same : short
+            bytes << delta.abs
+          else
+            bytes << [delta].pack("s>")
+          end
+        end
+        flags << flag
+        previous = [x, y]
+      end
+      last = -1
+      ends = contours.map { |contour| last += contour.length }
+      [contours.length, *box].pack("s>5") + ends.pack("n*") + [0].pack("n") + flags + xs + ys
     end
 
     def closure(font, roots)
