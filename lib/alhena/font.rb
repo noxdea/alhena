@@ -179,13 +179,20 @@ module Alhena
       raise ArgumentError, "codepoints must be an Array" unless codepoints.is_a?(Array)
 
       factor = scale_factor(size)
+      kern = !features.empty?
+      previous = nil
       units = codepoints.each_with_index.sum do |codepoint, index|
         next 0 if variation_selector?(codepoint)
 
         selector = codepoints[index + 1]
         glyph = glyph_id(codepoint, variation_selector: variation_selector?(selector) ? selector : nil)
         glyph = glyph_id(codepoint) if glyph.zero? && variation_selector?(selector)
-        cached_metric(glyph, vertical: false)[0]
+        advance = cached_metric(glyph, vertical: false)[0]
+        next advance unless kern
+
+        advance += pair_kerning(previous, glyph) if previous
+        previous = glyph
+        advance
       end
       units * factor
     end
@@ -290,7 +297,7 @@ module Alhena
 
     def validate_features(features)
       raise ArgumentError, "features must be an Array" unless features.is_a?(Array)
-      raise UnsupportedFont, "OpenType layout features are not supported" unless features.empty?
+      raise UnsupportedFont, "OpenType layout features other than kern are not supported" unless features.all? { |feature| feature.to_s == "kern" }
     end
 
     def variation_selector?(codepoint)

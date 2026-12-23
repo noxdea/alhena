@@ -29,7 +29,7 @@ class MetricsTest < Minitest::Test
     assert_raises(ArgumentError) { face.advance_width([], size: Complex(1, 1)) }
     assert_raises(ArgumentError) { face.measure("\xff".b, size: 12) }
     assert_raises(ArgumentError) { face.measure("A", size: 0) }
-    assert_raises(Alhena::UnsupportedFont) { face.measure("A", size: 12, features: [:kern]) }
+    assert_raises(Alhena::UnsupportedFont) { face.measure("A", size: 12, features: [:liga]) }
   end
 
   def test_downsampled_fill_combines_outlines_at_the_requested_scale

@@ -32,6 +32,7 @@ Alhena reads TrueType, OpenType, and TTC fonts, extracts their outlines, and ras
 - Analytic grayscale and LCD rasterization with subpixel positioning
 - Variable font axes, outlines, and metrics
 - Fast text advance measurement without rasterization
+- Pair kerning from GPOS and `kern` tables, on request
 - Low-resolution ink distribution rendering for minimaps
 - COLR/CPAL, sbix, and CBDT/CBLC color glyphs
 - Entry- and byte-bounded LRU glyph cache
@@ -90,7 +91,15 @@ width = font.advance_width("Inline hint".codepoints, size: 14)
 
 `Metrics` contains the scaled `width`, `ascent`, `descent`, and `line_gap`;
 `descent` retains the font's signed value (normally negative).
-OpenType shaping is outside Alhena's scope, so non-empty `features:` values raise
+Pass `features: [:kern]` to include pair kerning. When you position the glyphs
+yourself, add `kerning` to the advance of the left one:
+
+```ruby
+left, right = font.glyph_ids("AV")
+advance = font.advance(left, size: 24) + font.kerning(left, right, size: 24)
+```
+
+Other OpenType shaping is outside Alhena's scope, so other `features:` values raise
 `Alhena::UnsupportedFont`.
 
 ## Usage
@@ -163,7 +172,7 @@ rgba = color&.rgba
 
 ### Limits
 
-Alhena does not provide TrueType hinting, shaping, GSUB/GPOS, kerning, system font discovery, COLR v1 paint graphs, avar v2, JPEG/TIFF decoding, or MVAR global metric variation. Use `embedded_bitmap` to retrieve unsupported sbix image formats for external decoding.
+Alhena does not provide TrueType hinting, shaping, GSUB, GPOS other than horizontal pair kerning, Apple `kerx` kerning, system font discovery, COLR v1 paint graphs, avar v2, JPEG/TIFF decoding, or MVAR global metric variation. Use `embedded_bitmap` to retrieve unsupported sbix image formats for external decoding.
 
 `Alhena::Subset.build(font, glyph_ids)` creates a compact TrueType font containing the requested glyphs and any composite-glyph dependencies, or a compact static CFF1 font. For a variable TrueType font it writes the selected instance as a static font without hinting. CFF2, predefined CFF charsets, custom CFF encodings, and variable CFF1 fonts are rejected with `Alhena::UnsupportedFont`; they are never silently returned unchanged. CFF subsets retain selected outlines, Unicode mappings, horizontal metrics, and subroutine numbers with unused subroutines emptied, but omit layout, shaping, color, and vertical-metric tables whose glyph references are not rewritten.
 

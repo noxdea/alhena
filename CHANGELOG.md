@@ -12,6 +12,7 @@
 - Subset CID-keyed CFF1 fonts, such as Hiragino and Source Han Sans, with `Subset.build` and `Subset.build_cid`.
 - Leave unused subroutines and glyph names out of CFF subsets, and state the em of `Subset.build_cid` programs that is not 1000 units.
 - Rasterize glyphs with fewer allocations; LCD bitmaps gain the most.
+- Add `Font#kerning` for the adjustment between two glyphs, from GPOS pair positioning or the `kern` table, including variable fonts. `Font#measure` and `#advance_width` apply it with `features: [:kern]`.
 
 ## 0.3.0 — 2026-09-23
 

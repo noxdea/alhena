@@ -21,6 +21,7 @@ iterations.times do |iteration|
       font = Alhena::Font.new(bytes)
       font.family
       font.glyph_id(65)
+      font.kerning(font.glyph_id(65), font.glyph_id(86))
       font.rasterize(random.rand(font.glyph_count), size: 14) if font.glyph_count.positive?
     end
     accepted += 1

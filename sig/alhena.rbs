@@ -86,6 +86,7 @@ module Alhena
     def advance_width: (Integer glyph_id, ?size: Numeric) -> Float
                       | (Array[Integer] codepoints, size: Numeric, ?features: Array[String | Symbol]) -> Float
     def measure: (String text, size: Numeric, ?features: Array[String | Symbol]) -> Metrics
+    def kerning: (Integer left, Integer right, ?size: Numeric) -> Float
     def bearing: (Integer glyph, ?size: Numeric, ?vertical: bool) -> Float
     def outline: (Integer glyph) -> Outline
     def axes: () -> Hash[String, Hash[Symbol, Numeric | bool | String | nil]]
