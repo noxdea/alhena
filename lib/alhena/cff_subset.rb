@@ -3,11 +3,17 @@
 module Alhena
   class CFF
     class Subsetter
+      STRING_OPERATORS = [0, 1, 2, 3, 4, 1200, 1221, 1222, 1238].freeze
+      private_constant :STRING_OPERATORS
+
       def initialize(glyphs, data:, version:, top:, top_dictionary_entries:, name_objects:, strings:,
-                     global_subrs:, charstrings:, private_records:)
+                     global_subrs:, charstrings:, private_records:, font_dictionaries:, units_per_em:,
+                     font_dict_index:, subroutine_calls:)
         @glyphs, @data, @version, @top = glyphs, data, version, top
         @top_dictionary_entries, @name_objects, @strings = top_dictionary_entries, name_objects, strings
         @global_subrs, @charstrings, @private_records = global_subrs, charstrings, private_records
+        @font_dictionaries, @units_per_em = font_dictionaries, units_per_em
+        @font_dict_index, @subroutine_calls = font_dict_index, subroutine_calls
       end
 
       def build
@@ -22,10 +28,11 @@ module Alhena
         raise ArgumentError, "CFF subset must include glyph 0" unless glyphs.first.zero?
         private_record = @private_records.first
         name_index, string_index = encode_index(@name_objects), encode_index(@strings)
-        global_subrs_index = encode_index(@global_subrs)
+        used_globals, used_locals = used_subroutines(glyphs)
+        global_subrs_index = encode_index(prune(@global_subrs, used_globals))
         charstrings_index = encode_index(glyphs.map { |glyph| @charstrings.fetch(glyph) })
         charset = subset_charset(glyphs)
-        local_subrs = private_record ? private_record[:subrs] : []
+        local_subrs = private_record ? prune(private_record[:subrs], used_locals[0]) : []
         has_local_subrs = private_record && private_record[:entries].any? { |operator, _| operator == 19 }
         local_subrs_index = has_local_subrs ? encode_index(local_subrs) : "".b
         private_dictionary = encode_private_dictionary(private_record, has_local_subrs)
@@ -54,60 +61,83 @@ module Alhena
       end
 
       def build_cid
-        raise UnsupportedFont, "CFF CID conversion requires name-keyed CFF1" unless @version == 1 && !@top.key?(1230) && !@top.key?(1236) && !@top.key?(1237)
+        raise UnsupportedFont, "CFF CID conversion requires CFF1" unless @version == 1
         raise ArgumentError, "glyphs must be a nonempty Array" unless @glyphs.is_a?(Array) && !@glyphs.empty?
         raise ArgumentError, "CFF glyph out of range" unless @glyphs.all? { |glyph| glyph.is_a?(Integer) && glyph.between?(0, @charstrings.length - 1) }
         raise ArgumentError, "CID 0 must map to glyph 0" unless @glyphs.first.zero?
         raise ArgumentError, "CID font cannot exceed 65,536 glyphs" if @glyphs.length > 65_536
 
-        private_record = @private_records.first
-        has_local_subrs = private_record && private_record[:entries].any? { |operator, _| operator == 19 }
-        private_dictionary = private_record ? encode_private_dictionary(private_record, has_local_subrs) : "".b
-        local_subrs_index = has_local_subrs ? encode_index(private_record[:subrs]) : "".b
+        used_globals, used_locals = used_subroutines(@glyphs)
+        font_dicts = used_locals.keys.sort
+        privates = font_dicts.map { |index| cid_private(index, used_locals[index]) }
         charset = [0].pack("C") + (1...@glyphs.length).to_a.pack("n*")
         charstrings_index = encode_index(@glyphs.map { |glyph| @charstrings.fetch(glyph) })
-        fd_select = "\0".b * (@glyphs.length + 1)
+        selected = font_dicts.each_with_index.to_h
+        fd_select = "\0".b + @glyphs.map { |glyph| selected.fetch(@font_dict_index.call(glyph)) }.pack("C*")
         header = @data.bytes(0, @data.u8(2))
         name_index = encode_index(@name_objects)
-        string_index = encode_index(@strings + ["Adobe", "Identity"])
-        global_subrs_index = encode_index(@global_subrs)
+        string_index = encode_index(dictionary_strings + ["Adobe", "Identity"])
+        global_subrs_index = encode_index(prune(@global_subrs, used_globals))
         base_offset = header.bytesize + name_index.bytesize + string_index.bytesize + global_subrs_index.bytesize
+        body = [charset, charstrings_index, fd_select]
         offsets = Array.new(5, 0)
 
         16.times do
           top_index = encode_index([encode_cid_top_dictionary(offsets)])
-          cursor = base_offset + top_index.bytesize
-          charset_offset = cursor
-          cursor += charset.bytesize
-          charstrings_offset = cursor
-          cursor += charstrings_index.bytesize
-          fd_select_offset = cursor
-          cursor += fd_select.bytesize
-          fd_array_offset = cursor
-          fd_dictionary = encode_dictionary([], private_record ? {18 => [private_dictionary.bytesize, offsets[4]]} : {})
-          fd_array = encode_index([fd_dictionary])
-          private_offset = fd_array_offset + fd_array.bytesize
-          current = [charset_offset, charstrings_offset, fd_select_offset, fd_array_offset, private_offset]
-          break if current == offsets
+          fd_array = encode_cid_font_dictionaries(font_dicts, privates, offsets.last)
+          current = [base_offset + top_index.bytesize]
+          [*body, fd_array].each { |part| current << current.last + part.bytesize }
+          return [header, name_index, top_index, string_index, global_subrs_index, *body, fd_array, *privates.flatten].join.b if current == offsets
 
           offsets = current
         end
-
-        top_index = encode_index([encode_cid_top_dictionary(offsets)])
-        fd_dictionary = encode_dictionary([], private_record ? {18 => [private_dictionary.bytesize, offsets[4]]} : {})
-        fd_array = encode_index([fd_dictionary])
-        charset_offset, charstrings_offset, fd_select_offset, fd_array_offset, private_offset = offsets
-        cursor = base_offset + top_index.bytesize
-        expected = [cursor, cursor + charset.bytesize,
-          cursor + charset.bytesize + charstrings_index.bytesize,
-          cursor + charset.bytesize + charstrings_index.bytesize + fd_select.bytesize]
-        raise InvalidFont, "CFF CID subset offsets did not converge" unless expected == offsets.take(4) && fd_array_offset + fd_array.bytesize == private_offset
-
-        header + name_index + top_index + string_index + global_subrs_index + charset +
-          charstrings_index + fd_select + fd_array + private_dictionary + local_subrs_index
+        raise InvalidFont, "CFF CID subset offsets did not converge"
       end
 
       private
+
+      # Subroutine numbers are biased by the INDEX size, so unused entries shrink
+      # to a lone return: macOS Quartz drops glyphs when entries are empty.
+      # Unreadable charstrings keep every entry.
+      def used_subroutines(glyphs)
+        globals, locals = {}, {}
+        glyphs.uniq.each do |glyph|
+          local = (locals[@font_dict_index.call(glyph)] ||= {})
+          @subroutine_calls.call(glyph).each { |index| index.negative? ? globals[~index] = true : local[index] = true }
+        end
+        [globals, locals]
+      rescue Error
+        locals = glyphs.to_h { |glyph| [@font_dict_index.call(glyph), nil] }
+        [nil, locals]
+      end
+
+      def prune(subroutines, used)
+        return subroutines unless used
+
+        subroutines.each_with_index.map { |bytes, index| used[index] ? bytes : "\x0b".b }
+      end
+
+      # CIDs replace glyph names; keep only the strings that dictionaries reference.
+      def dictionary_strings
+        entries = @top_dictionary_entries + @font_dictionaries.to_a.flatten(1)
+        used = entries.filter_map { |operator, operands| operands.last&.last if STRING_OPERATORS.include?(operator) }
+        @strings.each_with_index.map { |string, index| used.include?(391 + index) ? string : "".b }
+      end
+
+      def cid_private(index, used)
+        record = @private_records.fetch(index) { raise InvalidFont, "invalid FDSelect index" }
+        has_subrs = record[:entries].any? { |operator, _| operator == 19 }
+        [encode_private_dictionary(record, has_subrs), has_subrs ? encode_index(prune(record[:subrs], used)) : "".b]
+      end
+
+      def encode_cid_font_dictionaries(indexes, privates, offset)
+        encode_index(indexes.zip(privates).map do |index, (dictionary, subrs)|
+          entries = @font_dictionaries ? @font_dictionaries.fetch(index) : []
+          encoded = encode_dictionary(entries, {18 => [dictionary.bytesize, offset]})
+          offset += dictionary.bytesize + subrs.bytesize
+          encoded
+        end)
+      end
 
       def encode_private_dictionary(record, has_subrs)
         return "".b unless record
@@ -213,11 +243,22 @@ module Alhena
 
       def encode_cid_top_dictionary(offsets)
         charset_offset, charstrings_offset, fd_select_offset, fd_array_offset = offsets
-        entries = @top_dictionary_entries.reject { |operator, _| [15, 16, 17, 18, 1230, 1236, 1237].include?(operator) }
+        entries = @top_dictionary_entries.reject { |operator, _| [15, 16, 17, 18, 1230, 1234, 1235, 1236, 1237].include?(operator) }
         ros_registry = 391 + @strings.length
-        replacements = {15 => [charset_offset], 17 => [charstrings_offset],
-          1230 => [ros_registry, ros_registry + 1, 0], 1236 => [fd_array_offset], 1237 => [fd_select_offset]}
-        encode_dictionary(entries, replacements)
+        replacements = {15 => [charset_offset], 17 => [charstrings_offset], 1230 => [ros_registry, ros_registry + 1, 0],
+          1234 => [@glyphs.length], 1236 => [fd_array_offset], 1237 => [fd_select_offset]}
+        # A bare CFF has no head table, so its em must be stated when it is not 1000.
+        if @units_per_em != 1000 && !@top.key?(1207) && @font_dictionaries.to_a.flatten(1).none? { |operator, _| operator == 1207 }
+          entries += [[1207, [1.0 / @units_per_em, 0, 0, 1.0 / @units_per_em, 0, 0].map { |value| [encode_real(value), value] }]]
+        end
+        # ROS must be the first operator of a CID-keyed font.
+        encode_dictionary([[1230, []], *entries], replacements)
+      end
+
+      def encode_real(value)
+        digits = format("%.12f", value).sub(/\.?0+\z/, "").tr(".", "a") + "f"
+        digits += "f" if digits.length.odd?
+        "\x1e".b + [digits].pack("H*")
       end
     end
   end

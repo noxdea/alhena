@@ -65,16 +65,56 @@ class SubsetTest < Minitest::Test
 
     assert_equal source.outline(glyph).commands, subset.outline(1).commands
     assert_equal source.outline(glyph).commands, subset.outline(2).commands
+    assert_equal 1230, subset.instance_variable_get(:@top_dictionary_entries).first.first, "Quartz drops glyphs unless ROS comes first"
     assert_operator bytes.bytesize, :<, source.table("CFF ").size
     assert_raises(ArgumentError) { Alhena::Subset.build_cid(source, [glyph]) }
   end
 
+  def test_cid_subset_drops_unused_subroutines_and_glyph_names
+    source = font("SourceSans3-Regular.otf")
+    glyphs = [0, *source.glyph_ids("Quarterly report")].uniq
+    bytes = Alhena::Subset.build_cid(source, glyphs)
+    subset = Alhena::CFF.new(Alhena::Binary.new(bytes))
+
+    glyphs.each_with_index { |glyph, cid| assert_equal source.outline(glyph).coordinates, subset.outline(cid).coordinates }
+    assert_operator bytes.bytesize, :<, 10_000
+    assert_includes bytes, "Source Sans 3"
+    refute_includes bytes, "Aringacute"
+    assert_empty subset.instance_variable_get(:@global_subrs).select(&:empty?), "Quartz rejects empty subroutines"
+  end
+
+  def test_cid_keyed_cff_is_subset_across_font_dictionaries
+    source = font("SourceHanSansJP-Regular.otf")
+    text = "四半期報告です。Report 2026"
+    glyphs = [0, *source.glyph_ids(text)].uniq
+    cid = Alhena::CFF.new(Alhena::Binary.new(Alhena::Subset.build_cid(source, glyphs)))
+    glyphs.each_with_index { |glyph, index| assert_equal source.outline(glyph).coordinates, cid.outline(index).coordinates }
+
+    bytes = Alhena::Subset.build(source, glyphs)
+    subset = Alhena::Font.new(bytes)
+    assert_operator bytes.bytesize * 50, :<, source.data.bytesize
+    assert_equal glyphs.length, subset.glyph_count
+    text.each_char do |character|
+      expected, actual = source.glyph_id(character), subset.glyph_id(character)
+      assert_equal source.outline(expected).coordinates, subset.outline(actual).coordinates
+      assert_equal source.advance(expected), subset.advance(actual)
+    end
+  end
+
+  def test_cid_subset_states_an_em_other_than_1000_units
+    table = font("SourceSans3-Regular.otf").table("CFF ")
+    source = Alhena::CFF.new(table, units_per_em: 2048)
+    subset = Alhena::CFF.new(Alhena::Binary.new(source.subset_cid([0, 35])), units_per_em: 2048)
+    source.outline(35).coordinates.zip(subset.outline(1).coordinates) { |expected, actual| assert_in_delta expected, actual, 0.01 }
+    scaled = Alhena::CFF.new(Alhena::Binary.new(source.subset_cid([0, 35])))
+    assert_in_delta source.outline(35).bounds[3] * 1000 / 2048, scaled.outline(1).bounds[3], 0.01
+  end
+
   def test_unsupported_cff_variants_are_rejected_instead_of_returning_the_source
     cff2 = font("SourceSerif4Variable-Roman.otf")
-    cid = font("SourceHanSansJP-Regular.otf")
 
     assert_raises(Alhena::UnsupportedFont) { Alhena::Subset.build(cff2, [cff2.glyph_id("A")]) }
-    assert_raises(Alhena::UnsupportedFont) { Alhena::Subset.build(cid, [cid.glyph_id("A")]) }
+    assert_raises(Alhena::UnsupportedFont) { Alhena::Subset.build_cid(cff2, [0, cff2.glyph_id("A")]) }
   end
 
   def test_subset_input_is_validated

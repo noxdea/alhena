@@ -30,6 +30,7 @@ module Alhena
         dictionaries, = read_index(@top.fetch(1236).first)
         @private_records = []
         @privates = dictionaries.map { |entry| read_private_dict(parse_dictionary(entry)) }
+        @font_dictionaries = dictionaries.map { |entry| dictionary_entries(entry) } if @version == 1
         @fd_select = @top[1237]&.first
       else
         @private_records = []
@@ -41,11 +42,12 @@ module Alhena
       raise InvalidFont, "invalid CFF dictionary: #{error.message}"
     end
 
+    def cid_keyed? = @version == 1 && @top.key?(1230)
+
     def outline(glyph)
       raise InvalidFont, "CFF glyph out of range" unless glyph >= 0 && glyph < @charstrings.length
-      local, default, nominal, matrix, vsindex = @privates.fetch(font_dict_index(glyph)) { raise InvalidFont, "invalid FDSelect index" }
-      interpreter = Charstring.new(local, @global_subrs, default: default, nominal: nominal, version: @version, store: @store, vsindex: vsindex)
-      path = interpreter.outline(@charstrings[glyph])
+      settings = private_dictionary(glyph)
+      path, matrix = charstring(settings).outline(@charstrings[glyph]), settings[3]
       # Without a FontMatrix, charstrings already use the sfnt's font units.
       matrices = [matrix, @top[1207]].compact
       return path if matrices.empty?
@@ -53,22 +55,36 @@ module Alhena
     end
 
     # Rebuild a name-keyed CFF1 table with only the requested charstrings.
-    def subset(glyphs)
-      Subsetter.new(glyphs, data: @data, version: @version, top: @top,
-        top_dictionary_entries: @top_dictionary_entries, name_objects: @name_objects,
-        strings: @strings, global_subrs: @global_subrs, charstrings: @charstrings,
-        private_records: @private_records).build
-    end
+    def subset(glyphs) = subsetter(glyphs).build
 
-    # Rebuild a single-FD CID-keyed CFF1 program in the requested CID order.
-    def subset_cid(glyphs)
-      Subsetter.new(glyphs, data: @data, version: @version, top: @top,
-        top_dictionary_entries: @top_dictionary_entries, name_objects: @name_objects,
-        strings: @strings, global_subrs: @global_subrs, charstrings: @charstrings,
-        private_records: @private_records).build_cid
-    end
+    # Rebuild a CID-keyed CFF1 program in the requested CID order.
+    def subset_cid(glyphs) = subsetter(glyphs).build_cid
 
     private
+
+    def subsetter(glyphs)
+      Subsetter.new(glyphs, data: @data, version: @version, top: @top,
+        top_dictionary_entries: @top_dictionary_entries, name_objects: @name_objects,
+        strings: @strings, global_subrs: @global_subrs, charstrings: @charstrings,
+        private_records: @private_records, font_dictionaries: @font_dictionaries,
+        units_per_em: @units_per_em, font_dict_index: method(:font_dict_index),
+        subroutine_calls: method(:subroutine_calls))
+    end
+
+    # Indexes of the local and (complemented) global subroutines a glyph runs.
+    def subroutine_calls(glyph)
+      interpreter = charstring(private_dictionary(glyph))
+      interpreter.outline(@charstrings[glyph])
+      interpreter.calls.keys
+    end
+
+    def private_dictionary(glyph)
+      @privates.fetch(font_dict_index(glyph)) { raise InvalidFont, "invalid FDSelect index" }
+    end
+
+    def charstring((local, default, nominal, _matrix, vsindex))
+      Charstring.new(local, @global_subrs, default: default, nominal: nominal, version: @version, store: @store, vsindex: vsindex)
+    end
 
     def read_index(at)
       count_bytes = @version == 2 ? 4 : 2
@@ -202,7 +218,7 @@ module Alhena
     end
 
     class Charstring
-      attr_reader :width
+      attr_reader :width, :calls
 
       def initialize(local, global, default:, nominal:, version: 1, store: nil, vsindex: 0)
         @local, @global, @default, @nominal = local, global, default, nominal
@@ -213,6 +229,7 @@ module Alhena
         @path, @stack, @transient = Outline.new, [], Array.new(32, 0)
         @x = @y = 0.0
         @stems = @operations = 0
+        @calls = {}
         @width, @ended = @version == 2 ? 0 : nil, false
         execute(Binary.new(bytes), 0)
         if @version == 2
@@ -285,6 +302,7 @@ module Alhena
             bias = subrs.length < 1240 ? 107 : subrs.length < 33_900 ? 1131 : 32_768
             index = pop
             raise InvalidFont, "invalid CFF subroutine index" unless index.is_a?(Integer) && index + bias >= 0 && index + bias < subrs.length
+            @calls[byte == 10 ? index + bias : ~(index + bias)] = true
             execute(Binary.new(subrs[index + bias]), depth + 1)
           when 11
             raise InvalidFont, "return outside subroutine" if depth.zero?

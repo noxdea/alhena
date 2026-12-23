@@ -42,8 +42,9 @@ module Alhena
       header[34, 2] = [glyphs.length].pack("n")
       maximum = font.table("maxp").data.dup
       maximum[4, 2] = [glyphs.length].pack("n")
+      program = CFF.new(font.table("CFF "), units_per_em: font.units_per_em)
       tables = {
-        "CFF " => CFF.new(font.table("CFF "), units_per_em: font.units_per_em).subset(glyphs),
+        "CFF " => program.cid_keyed? ? program.subset_cid(glyphs) : program.subset(glyphs),
         "head" => font.table("head").data,
         "hhea" => header,
         "hmtx" => metrics(font, glyphs),

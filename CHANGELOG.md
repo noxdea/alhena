@@ -8,6 +8,9 @@
 - Keep CFF outlines in font units when the font has no `FontMatrix`, instead of enlarging fonts whose em is not 1000 units.
 - Keep the hinting programs that subset TrueType glyphs call, and drop their obsolete glyph names, which often made up most of a subset.
 - Write the selected instance when subsetting a variable TrueType font. Subsets of `Font#variation` previously held default outlines with varied advances.
+- Start `Subset.build_cid` programs with the `ROS` operator as CFF requires. macOS Preview left out many glyphs of PDFs that embedded them.
+- Subset CID-keyed CFF1 fonts, such as Hiragino and Source Han Sans, with `Subset.build` and `Subset.build_cid`.
+- Leave unused subroutines and glyph names out of CFF subsets, and state the em of `Subset.build_cid` programs that is not 1000 units.
 
 ## 0.3.0 — 2026-09-23
 
