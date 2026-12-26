@@ -139,18 +139,45 @@ module Alhena
       raise InvalidFont, "kerning table exceeds work limit" if count > MAX_ENTRIES
       count.times.filter_map do
         length, coverage = apple ? [@data.u32(at), @data.u16(at + 4)] : [@data.u16(at + 2), @data.u16(at + 4)]
-        # Horizontal format 0 pairs that are not minimums, cross-stream, or varied.
-        plain = apple ? coverage & 0xe0ff == 0 : coverage & 0xff07 == 1
-        pairs = at + (apple ? 8 : 6)
+        # Horizontal values that are not minimums, cross-stream, or varied.
+        plain = apple ? coverage & 0xe000 == 0 : coverage & 0x0007 == 1
+        format = apple ? coverage & 0xff : coverage >> 8
+        start, header = at, apple ? 8 : 6
         at += length
-        [pairs + 8, @data.u16(pairs)] if plain
+        [format, start, start + header] if plain && [0, 2, 3].include?(format)
       end
     end
 
-    def legacy_value((at, count), left, right)
-      key = left << 16 | right
+    def legacy_value((format, start, at), left, right)
+      case format
+      when 0 then listed_value(at + 8, @data.u16(at), left << 16 | right)
+      when 2
+        # Class values are byte offsets from the start of the subtable.
+        offset = class_offset(start + @data.u16(at + 2), left) + class_offset(start + @data.u16(at + 4), right)
+        offset < @data.u16(at + 6) ? 0 : @data.i16(start + offset)
+      else indexed_value(at, left, right)
+      end
+    end
+
+    def listed_value(at, count, key)
       index = (0...count).bsearch { |entry| @data.u32(at + entry * 6) >= key }
       index && @data.u32(at + index * 6) == key ? @data.i16(at + index * 6 + 4) : 0
+    end
+
+    def class_offset(at, glyph)
+      index = glyph - @data.u16(at)
+      index.between?(0, @data.u16(at + 2) - 1) ? @data.u16(at + 4 + index * 2) : 0
+    end
+
+    # One byte per glyph names its class, and one per pair of classes names the value.
+    def indexed_value(at, left, right)
+      glyphs, values, lefts, rights = @data.u16(at), @data.u8(at + 2), @data.u8(at + 3), @data.u8(at + 4)
+      return 0 if left >= glyphs || right >= glyphs
+      classes = at + 6 + values * 2
+      row, column = @data.u8(classes + left), @data.u8(classes + glyphs + right)
+      return 0 if row >= lefts || column >= rights
+      index = @data.u8(classes + glyphs * 2 + row * rights + column)
+      index < values ? @data.i16(at + 6 + index * 2) : 0
     end
   end
 

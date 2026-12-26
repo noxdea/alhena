@@ -45,6 +45,23 @@ class KerningTest < Minitest::Test
     assert_raises(ArgumentError) { face.kerning(glyph, face.glyph_count) }
   end
 
+  # Apple Chancery stores its pairs in format 2 and Skia in format 3.
+  def test_class_based_kern_subtables
+    face = font("Abel-Regular.ttf")
+    a, v = face.glyph_ids("AV")
+    # Two columns per row, then left classes, right classes, and the values.
+    offsets = [4, 16, 22, 28].pack("n4") + [a, 1, 28 + 4].pack("n3") + [v, 1, 2].pack("n3") + [0, 0, 0, -70].pack("s>4")
+    indexed = [face.glyph_count, 2, 2, 2, 0].pack("nC4") + [0, -90].pack("s>2") +
+      [a, v].map { |glyph| "\0" * glyph + "\1" + "\0" * (face.glyph_count - glyph - 1) }.join + [0, 0, 0, 1].pack("C4")
+    {2 => [offsets, -70], 3 => [indexed, -90]}.each do |format, (body, expected)|
+      apple = [0x10000, 1, body.bytesize + 8, format, 0].pack("N3n2") + body
+      kerned = Alhena::Font.new(sfnt_with(face, "kern" => apple.b))
+      assert_equal [expected, 0, 0], %w[AV VA AA].map { |pair| kerning(kerned, pair) }, "format #{format}"
+      cut = Alhena::Font.new(sfnt_with(face, "kern" => apple.b[0, 28]))
+      assert_raises(Alhena::InvalidFont) { kerning(cut, "AV") }
+    end
+  end
+
   def test_malformed_kerning_is_bounded
     face = font("NotoSans-Regular.ttf")
     header = [1, 0, 0, 10, 24].pack("n5")

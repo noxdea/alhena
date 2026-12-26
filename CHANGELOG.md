@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Read class-based `kern` subtables (formats 2 and 3), which Apple Chancery and Skia use. Their kerning was 0.
+
 ## 0.3.1 — 2026-12-24
 
 - Read Macintosh Roman `cmap` subtables as Mac Roman instead of Unicode, and list the last format 4 segment in `Font#cmap`.
