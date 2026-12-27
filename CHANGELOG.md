@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.2 — 2026-12-28
 
 - Read class-based `kern` subtables (formats 2 and 3), which Apple Chancery and Skia use. Their kerning was 0.
 - Support version 2 of `avar`, with which moving one axis moves others.
