@@ -8,12 +8,13 @@ module Alhena
 
       def initialize(glyphs, data:, version:, top:, top_dictionary_entries:, name_objects:, strings:,
                      global_subrs:, charstrings:, private_records:, font_dictionaries:, units_per_em:,
-                     font_dict_index:, subroutine_calls:)
+                     font_dict_index:, program:, charset:)
         @glyphs, @data, @version, @top = glyphs, data, version, top
         @top_dictionary_entries, @name_objects, @strings = top_dictionary_entries, name_objects, strings
         @global_subrs, @charstrings, @private_records = global_subrs, charstrings, private_records
         @font_dictionaries, @units_per_em = font_dictionaries, units_per_em
-        @font_dict_index, @subroutine_calls = font_dict_index, subroutine_calls
+        @font_dict_index, @charset = font_dict_index, charset
+        @programs = Hash.new { |programs, glyph| programs[glyph] = program.call(glyph) }
       end
 
       def build
@@ -30,7 +31,7 @@ module Alhena
         name_index, string_index = encode_index(@name_objects), encode_index(@strings)
         used_globals, used_locals = used_subroutines(glyphs)
         global_subrs_index = encode_index(prune(@global_subrs, used_globals))
-        charstrings_index = encode_index(glyphs.map { |glyph| @charstrings.fetch(glyph) })
+        charstrings_index = encode_index(glyphs.map { |glyph| @programs[glyph].first })
         charset = subset_charset(glyphs)
         local_subrs = private_record ? prune(private_record[:subrs], used_locals[0]) : []
         has_local_subrs = private_record && private_record[:entries].any? { |operator, _| operator == 19 }
@@ -71,7 +72,7 @@ module Alhena
         font_dicts = used_locals.keys.sort
         privates = font_dicts.map { |index| cid_private(index, used_locals[index]) }
         charset = [0].pack("C") + (1...@glyphs.length).to_a.pack("n*")
-        charstrings_index = encode_index(@glyphs.map { |glyph| @charstrings.fetch(glyph) })
+        charstrings_index = encode_index(@glyphs.map { |glyph| @programs[glyph].first })
         selected = font_dicts.each_with_index.to_h
         fd_select = "\0".b + @glyphs.map { |glyph| selected.fetch(@font_dict_index.call(glyph)) }.pack("C*")
         header = @data.bytes(0, @data.u8(2))
@@ -103,12 +104,11 @@ module Alhena
         globals, locals = {}, {}
         glyphs.uniq.each do |glyph|
           local = (locals[@font_dict_index.call(glyph)] ||= {})
-          @subroutine_calls.call(glyph).each { |index| index.negative? ? globals[~index] = true : local[index] = true }
+          calls = @programs[glyph].last
+          return [nil, glyphs.to_h { |id| [@font_dict_index.call(id), nil] }] unless calls
+          calls.each { |index| index.negative? ? globals[~index] = true : local[index] = true }
         end
         [globals, locals]
-      rescue Error
-        locals = glyphs.to_h { |glyph| [@font_dict_index.call(glyph), nil] }
-        [nil, locals]
       end
 
       def prune(subroutines, used)
@@ -204,29 +204,7 @@ module Alhena
       end
 
       def subset_charset(glyphs)
-        offset = @top.fetch(15).first
-        format = @data.u8(offset)
-        source_sids = [0]
-        glyph = 1
-        case format
-        when 0
-          @data.validate_bounds(offset + 1, (@charstrings.length - 1) * 2)
-          source_sids.concat((@charstrings.length - 1).times.map { |index| @data.u16(offset + 1 + index * 2) })
-        when 1, 2
-          cursor = offset + 1
-          while glyph < @charstrings.length
-            first = @data.u16(cursor)
-            cursor += 2
-            left = format == 1 ? @data.u8(cursor) : @data.u16(cursor)
-            cursor += format == 1 ? 1 : 2
-            (left + 1).times { |index| source_sids[glyph] = first + index; glyph += 1 }
-            raise InvalidFont, "CFF charset range exceeds glyph count" if glyph > @charstrings.length
-          end
-        else
-          raise UnsupportedFont, "unsupported CFF charset format"
-        end
-        raise InvalidFont, "CFF charset does not cover glyphs" unless source_sids.length == @charstrings.length
-
+        source_sids = @charset.call
         selected_sids = glyphs.drop(1).map { |glyph_id| source_sids.fetch(glyph_id) }
         unless selected_sids.all? { |sid| sid.between?(0, 390) || (sid >= 391 && sid - 391 < @strings.length) }
           raise InvalidFont, "CFF charset references an invalid SID"

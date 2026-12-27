@@ -22,7 +22,7 @@ module Alhena
       raise ArgumentError, "index must be a nonnegative integer" unless index.is_a?(Integer) && index >= 0
       @binary = Binary.new(data.b.freeze)
       @index = index
-      @axis_values = axes.transform_keys(&:to_s).freeze
+      @axis_values = axis_tags(axes)
       offset = 0
       if @binary.bytes(0, 4) == "ttcf"
         count = @binary.u32(8)
@@ -71,7 +71,8 @@ module Alhena
     def descent = table("hhea").i16(6)
     def line_gap = table("hhea").i16(8)
     def bbox = 4.times.map { |index| table("head").i16(36 + index * 2) }.freeze
-    def cff? = @tables.key?("CFF ") || @tables.key?("CFF2")
+    # A font with both kinds of outlines says which one counts in its signature.
+    def cff? = (@tables.key?("CFF ") || @tables.key?("CFF2")) && (sfnt_signature == "OTTO" || !@tables.key?("glyf"))
 
     def glyph_ids(text)
       raise ArgumentError, "text must be a String" unless text.is_a?(String)
@@ -214,7 +215,7 @@ module Alhena
     # @return [Outline] unhinted path in font units with Y increasing upwards
     def outline(glyph)
       validate_glyph(glyph)
-      if @tables.key?("glyf")
+      if @tables.key?("glyf") && !cff?
         path, _, origin = truetype_glyph(glyph, [])
         origin.zero? ? path : path.transform([1, 0, 0, 1, -origin, 0])
       elsif @tables.key?("CFF ")

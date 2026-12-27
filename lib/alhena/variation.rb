@@ -98,7 +98,7 @@ module Alhena
     end
 
     def variation(values)
-      self.class.new(@binary.data, index: @index, axes: @axis_values.merge(values.transform_keys(&:to_s)))
+      self.class.new(@binary.data, index: @index, axes: @axis_values.merge(axis_tags(values)))
     end
 
     def normalized_coordinates
@@ -113,12 +113,14 @@ module Alhena
         end
         if @tables.key?("avar")
           data = table("avar")
-          raise UnsupportedFont, "avar version 2 is unsupported" unless data.u16(0) == 1
+          version = data.u16(0)
+          raise UnsupportedFont, "unsupported avar version" unless [1, 2].include?(version)
           raise InvalidFont, "avar axis count mismatch" unless data.u16(6) == values.length
           data.position = 8
           values.map! do |value|
             count = data.u16
             maps = count.times.map { [data.i16 / 16_384.0, data.i16 / 16_384.0] }
+            next value if maps.empty?
             raise InvalidFont, "invalid avar segment map" unless maps.length >= 3 && maps.each_cons(2).all? { |a, b| a[0] < b[0] }
             match = maps.find { |from, _| from == value }
             if match
@@ -130,12 +132,26 @@ module Alhena
               a[1] + (b[1] - a[1]) * (value - a[0]) / (b[0] - a[0])
             end
           end
+          values = related_axes(data, values) if version == 2
         end
         values.freeze
       end
     end
 
     private
+
+    # Tags have four characters, so "HV" means "HV  ".
+    def axis_tags(axes) = axes.to_h { |tag, value| [tag.to_s.ljust(4), value] }.freeze
+
+    # Version 2 of avar lets each axis move others.
+    def related_axes(data, values)
+      mapping, offset = data.u32, data.u32
+      return values if offset.zero?
+      store = VariationStore.new(data, offset, values)
+      values.each_with_index.map do |value, axis|
+        (value + store.delta(*VariationStore.index(data, mapping, axis)).round / 16_384.0).clamp(-1.0, 1.0)
+      end
+    end
 
     def variable? = @tables.key?("fvar") && normalized_coordinates.any? { |n| n != 0 }
 

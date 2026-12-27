@@ -3,6 +3,10 @@
 ## Unreleased
 
 - Read class-based `kern` subtables (formats 2 and 3), which Apple Chancery and Skia use. Their kerning was 0.
+- Support version 2 of `avar`, with which moving one axis moves others.
+- Draw the accented characters that fonts converted from Type 1 compose with `endchar`, also in subsets, which dropped them.
+- Accept axis tags without their padding, such as `HV` for `HV  `.
+- Take the outlines of a font with both `glyf` and `CFF ` from the one that its signature names.
 
 ## 0.3.1 — 2026-12-24
 

@@ -3,6 +3,12 @@
 module Alhena
   # CFF1 INDEX/DICT reader and Type 2 charstring interpreter.
   class CFF
+    # The strings that StandardEncoding gives to the codes of accented characters and their parts.
+    STANDARD_ENCODING = [[32, 126, 1], [161, 175, 96], [177, 180, 111], [182, 189, 115], [191, 191, 123], [193, 200, 124],
+      [202, 203, 132], [205, 208, 134], [225, 225, 138], [227, 227, 139], [232, 235, 140], [241, 241, 144], [245, 245, 145],
+      [248, 251, 146]].each_with_object({}) { |(first, last, sid), codes| (first..last).each { |code| codes[code] = sid + code - first } }.freeze
+    private_constant :STANDARD_ENCODING
+
     def initialize(data, units_per_em: 1000, coordinates: [])
       @data, @units_per_em, @coordinates = data, units_per_em, coordinates
       @version = data.u8(0)
@@ -47,7 +53,9 @@ module Alhena
     def outline(glyph)
       raise InvalidFont, "CFF glyph out of range" unless glyph >= 0 && glyph < @charstrings.length
       settings = private_dictionary(glyph)
-      path, matrix = charstring(settings).outline(@charstrings[glyph]), settings[3]
+      interpreter = charstring(settings)
+      path, matrix = interpreter.outline(@charstrings[glyph]), settings[3]
+      path = accented(*interpreter.accent) if interpreter.accent
       # Without a FontMatrix, charstrings already use the sfnt's font units.
       matrices = [matrix, @top[1207]].compact
       return path if matrices.empty?
@@ -68,14 +76,66 @@ module Alhena
         strings: @strings, global_subrs: @global_subrs, charstrings: @charstrings,
         private_records: @private_records, font_dictionaries: @font_dictionaries,
         units_per_em: @units_per_em, font_dict_index: method(:font_dict_index),
-        subroutine_calls: method(:subroutine_calls))
+        program: method(:program), charset: method(:charset))
     end
 
-    # Indexes of the local and (complemented) global subroutines a glyph runs.
-    def subroutine_calls(glyph)
-      interpreter = charstring(private_dictionary(glyph))
+    # The charstring to put in a subset, and the indexes of the local and (complemented) global
+    # subroutines it runs. The indexes are nil if it is unreadable.
+    def program(glyph)
+      settings = private_dictionary(glyph)
+      interpreter = charstring(settings)
       interpreter.outline(@charstrings[glyph])
-      interpreter.calls.keys
+      return [@charstrings[glyph], interpreter.calls.keys] unless interpreter.accent
+      # The subset may lack the two glyphs, or their names.
+      [encode_charstring(accented(*interpreter.accent), interpreter.width - settings[2]), []]
+    rescue Error
+      [@charstrings[glyph], nil]
+    end
+
+    def encode_charstring(path, width)
+      x = y = 0
+      operators = {move_to: 21, line_to: 5, cubic_to: 8}
+      program = path.each.with_object([width]) do |(command, *points), result|
+        next if command == :close
+        points.each_slice(2) do |to_x, to_y|
+          result << to_x.round - x << to_y.round - y
+          x, y = to_x.round, to_y.round
+        end
+        result << operators.fetch(command).chr
+      end
+      program.map { |item| item.is_a?(String) ? item.b : [28, item.round].pack("Cs>") }.join + 14.chr
+    end
+
+    # Type 1 fonts composed accented characters of two others, which some converted fonts still do.
+    def accented(dx, dy, *codes)
+      base, accent = codes.map do |code|
+        glyph = charset.index(STANDARD_ENCODING[code]) or raise InvalidFont, "invalid CFF endchar component"
+        interpreter = charstring(private_dictionary(glyph))
+        interpreter.outline(@charstrings[glyph]).tap { raise InvalidFont, "nested CFF endchar composite" if interpreter.accent }
+      end
+      base.append(accent.transform([1, 0, 0, 1, dx, dy]))
+    end
+
+    # The string ID of each glyph's name.
+    def charset
+      @charset ||= begin
+        offset = @top.fetch(15, [0]).first
+        raise UnsupportedFont, "unsupported CFF charset" if [1, 2].include?(offset)
+        offset.zero? ? (0...@charstrings.length).to_a : read_charset(offset)
+      end
+    end
+
+    def read_charset(offset)
+      format, cursor, sids = @data.u8(offset), offset + 1, [0]
+      raise UnsupportedFont, "unsupported CFF charset format" if format > 2
+      while sids.length < @charstrings.length
+        first = @data.u16(cursor)
+        left = format.zero? ? 0 : format == 1 ? @data.u8(cursor + 2) : @data.u16(cursor + 2)
+        cursor += [2, 3, 4][format]
+        sids.concat((first..(first + left)).to_a)
+      end
+      raise InvalidFont, "CFF charset range exceeds glyph count" if sids.length > @charstrings.length
+      sids
     end
 
     def private_dictionary(glyph)
@@ -218,7 +278,8 @@ module Alhena
     end
 
     class Charstring
-      attr_reader :width, :calls
+      # An accented character is [dx, dy, base code, accent code] instead of a path.
+      attr_reader :width, :calls, :accent
 
       def initialize(local, global, default:, nominal:, version: 1, store: nil, vsindex: 0)
         @local, @global, @default, @nominal = local, global, default, nominal
@@ -230,6 +291,7 @@ module Alhena
         @x = @y = 0.0
         @stems = @operations = 0
         @calls = {}
+        @accent = nil
         @width, @ended = @version == 2 ? 0 : nil, false
         execute(Binary.new(bytes), 0)
         if @version == 2
@@ -311,7 +373,7 @@ module Alhena
             execute_escape_operator(data.u8)
           when 14
             read_width(@stack.length == 1 || @stack.length == 5)
-            raise UnsupportedFont, "deprecated CFF endchar composites are unsupported" if @stack.length == 4
+            @accent = @stack.slice!(0, 4) if @stack.length == 4
             require_exact_operands(0)
             @path.close unless @path.empty?
             @ended = true

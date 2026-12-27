@@ -61,4 +61,23 @@ class CharstringTest < Minitest::Test
     expected = Alhena::CFF.new(table).outline(35).coordinates
     assert_equal expected, Alhena::CFF.new(table, units_per_em: 1083).outline(35).coordinates
   end
+
+  def test_endchar_composes_an_accented_character_of_two_glyphs
+    source = font("SourceSans3-Regular.otf")
+    glyph = source.glyph_id("&") # long enough to hold the program
+    data = source.table("CFF ").data
+    charstring = Alhena::CFF.new(source.table("CFF ")).instance_variable_get(:@charstrings)[glyph]
+    with = lambda do |accent|
+      program = numbers(120, 30, 101, accent) + "\x0e".b
+      Alhena::CFF.new(Alhena::Binary.new(data.sub(charstring, program.ljust(charstring.bytesize, "\0"))))
+    end
+    base, accent = source.outline(source.glyph_id("e")), source.outline(source.glyph_id("´"))
+
+    composed = base.coordinates + accent.transform([1, 0, 0, 1, 120, 30]).coordinates
+    assert_equal composed, with.(194).outline(glyph).coordinates
+    [with.(194).subset([0, glyph]), with.(194).subset_cid([0, glyph])].each do |subset|
+      assert_equal composed, Alhena::CFF.new(Alhena::Binary.new(subset)).outline(1).coordinates
+    end
+    assert_raises(Alhena::InvalidFont) { with.(0).outline(glyph) }
+  end
 end

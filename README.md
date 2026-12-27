@@ -167,12 +167,12 @@ rgba = color&.rgba
 - Unicode `cmap` formats 0, 4, 6, 12, 13, and 14
 - Simple and composite `glyf` outlines with short or long `loca`
 - Type 2 charstrings, CID CFF, variation stores, and CFF2 blends
-- `fvar`, `gvar`, `avar` v1, HVAR, and VVAR variable font data
+- `fvar`, `gvar`, `avar`, HVAR, and VVAR variable font data
 - COLR/CPAL v0, sbix PNG, and CBDT/CBLC PNG, grayscale, BGRA, and composite bitmaps
 
 ### Limits
 
-Alhena does not provide TrueType hinting, shaping, GSUB, GPOS other than horizontal pair kerning, Apple `kerx` kerning, system font discovery, COLR v1 paint graphs, avar v2, JPEG/TIFF decoding, or MVAR global metric variation. Use `embedded_bitmap` to retrieve unsupported sbix image formats for external decoding.
+Alhena does not provide TrueType hinting, shaping, GSUB, GPOS other than horizontal pair kerning, Apple `kerx` kerning, system font discovery, COLR v1 paint graphs, JPEG/TIFF decoding, or MVAR global metric variation. Use `embedded_bitmap` to retrieve unsupported sbix image formats for external decoding.
 
 `Alhena::Subset.build(font, glyph_ids)` creates a compact TrueType font containing the requested glyphs and any composite-glyph dependencies, or a compact static CFF1 font. For a variable TrueType font it writes the selected instance as a static font without hinting. CFF2, predefined CFF charsets, custom CFF encodings, and variable CFF1 fonts are rejected with `Alhena::UnsupportedFont`; they are never silently returned unchanged. CFF subsets retain selected outlines, Unicode mappings, horizontal metrics, and subroutine numbers with unused subroutines emptied, but omit layout, shaping, color, and vertical-metric tables whose glyph references are not rewritten.
 
