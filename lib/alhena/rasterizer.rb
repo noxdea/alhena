@@ -73,14 +73,12 @@ module Alhena
       points = outline.coordinates
       at = 0
       x = y = sx = sy = 0.0
-      opened = false
       outline.commands.each do |command|
         case command
         when :move_to
-          draw_line(x, y, sx, sy) if opened
+          draw_line(x, y, sx, sy)
           x, y = points[at], points[at + 1]
           sx, sy = x, y
-          opened = true
           at += 2
         when :line_to
           nx, ny = points[at], points[at + 1]
@@ -98,11 +96,11 @@ module Alhena
           x, y = nx, ny
           at += 6
         when :close
-          draw_line(x, y, sx, sy) if opened
-          x, y, opened = sx, sy, false
+          draw_line(x, y, sx, sy)
+          x, y = sx, sy
         end
       end
-      draw_line(x, y, sx, sy) if opened
+      draw_line(x, y, sx, sy)
     end
 
     def grayscale_coverage(gamma, darkening)

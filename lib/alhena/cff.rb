@@ -177,7 +177,7 @@ module Alhena
             self.class.blend(stack, @store, result.fetch(22, [0]).first)
             next
           end
-          result[operation] = stack
+          result[operation] = stack unless stack.empty?
           stack = []
         end
       end
@@ -194,7 +194,7 @@ module Alhena
         loop do
           pair = data.u8
           [pair >> 4, pair & 15].each do |nibble|
-            return Float(value) if nibble == 15
+            return Float(value.sub(/\.(?=E|\z)/, "")) if nibble == 15
             raise InvalidFont, "reserved CFF real nibble" if nibble == 13
             value << (nibble < 10 ? nibble.to_s : {10 => ".", 11 => "E", 12 => "E-", 14 => "-"}.fetch(nibble))
             raise InvalidFont, "oversized CFF real" if value.size > 64

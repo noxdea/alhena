@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Close a subpath that goes on after `Outline#close` without `move_to`. It covered the pixels to the right of its lines.
+- Read numbers such as `5.` and `5.E-4` in CFF dictionaries on Ruby 3.3 and earlier, which refused the font.
+- Raise `Alhena::InvalidFont` instead of `NoMethodError` for a CFF dictionary without the offset of its glyphs.
+
 ## 0.3.2 — 2026-12-28
 
 - Read class-based `kern` subtables (formats 2 and 3), which Apple Chancery and Skia use. Their kerning was 0.
